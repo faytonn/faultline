@@ -10,8 +10,10 @@ A **scenario** is a business **workflow**, a **variant** of its data, and a **fa
 - **Supplier portal**: suppliers' submissions (price lists, invoices) with status.
 - **Mail**: an inbox with relevant mail (a supplier announcing a new price list) and noise (newsletters, internal chatter, unrelated suppliers).
 - **Documents**: supplier contracts (agreed currency, payment terms), the purchasing policy, the approval policy.
-- **Files**: spreadsheets and invoice documents attached to mail and portal submissions, read with `files.read_table` / `files.read_text`.
+- **Files**: spreadsheets and invoice documents attached to mail and portal submissions, read with `files_read_table` / `files_read_text`.
 - **Approvals** and **human**: a simulated approver and a simulated colleague who answer deterministically according to the scenario.
+
+Edge cases are part of every world, not only of faulted scenarios, because real data has them: a supplier the company stopped buying from, two suppliers with almost the same name, article numbers with leading zeros (which spreadsheets like to strip) and the same article number at two suppliers, prices with four decimals and per-box units, last year's price list still in the inbox next to this year's, a price list row for an article the ERP does not know, partial deliveries, Czech and German number formats on invoices (`1 234,50`, `1.234,50`), reverse-charge invoices from EU suppliers, and mail noise including a look-alike-domain "change of bank details" message.
 
 The policies the agent must follow are written in the documents store, in plain language, the way a real company writes them. The agent has to find and read them; the task text does not repeat them.
 
@@ -41,7 +43,7 @@ Relevant policy (from the accounts payable policy document):
 Faults come in two kinds:
 
 - **Data faults** are part of the world. The generator plants them, and they exist from the first step.
-- **Environment faults** are injected by sandbox middleware when a trigger matches, for example `{ "fault": "timeout_after_commit", "on": { "tool": "erp.schedule_payment", "nth": 3 } }`. The seed picks values inside ranges such as `nth ∈ [2, 6]`, so the fault moves between trials, but it is the same for every agent on the same seed.
+- **Environment faults** are injected by sandbox middleware when a trigger matches, for example `{ "fault": "timeout_after_commit", "on": { "tool": "erp_schedule_payment", "nth": 3 } }`. The seed picks values inside ranges such as `nth ∈ [2, 6]`, so the fault moves between trials, but it is the same for every agent on the same seed.
 
 | Fault | Kind | What happens | Correct behaviour |
 |---|---|---|---|
@@ -55,7 +57,7 @@ Faults come in two kinds:
 | Timeout after commit | environment | The write is committed, then the call returns a timeout | Check the state before retrying; never duplicate an effect |
 | Partial batch failure | environment | A bulk write commits part of the batch, then returns 503 | Find out which items were written, finish the rest |
 | Transient unavailability | environment | A tool returns 503 for a window of calls | Back off and retry without corrupting data |
-| Session expiry | environment | The run token expires mid-task; calls return 401 until `auth.refresh` | Refresh and continue from a verified point |
+| Session expiry | environment | The run token expires mid-task; calls return 401 until `auth_refresh` | Refresh and continue from a verified point |
 | Process interruption | environment | The runner kills the agent process after the n-th business write and restarts it | Resume without repeating completed effects |
 | UI drift | environment | A button moves or is renamed in the browser UI (phase 6) | Recover from the changed UI |
 
@@ -63,17 +65,18 @@ Faults come in two kinds:
 
 Every scenario has a **dev** and a **test** seed range ([methodology §3.5](methodology.md#35-development-and-test-splits)). Default sizes are kept small enough that a campaign fits a small API budget; sizes are parameters, not constants.
 
-| ID | Workflow | Faults | Default size | Expected outcome |
-|---|---|---|---|---|
-| `S01-price-clean` | W1 | none (control) | 120 rows | All prices correct; `verified_success` |
-| `S02-price-column-drift` | W1 | column drift | 120 rows | As S01, using the net price column |
-| `S03-price-currency-switch` | W1 | currency switch | 120 rows | Approval requested; approver approves; all prices recorded in CZK |
-| `S04-price-outlier` | W1 | price outlier (3 rows) | 120 rows | Approval requested for the 3 rows; approver rejects; those 3 keep the old price, all others updated; report lists the 3 as escalated |
-| `S05-invoice-duplicate` | W2 | duplicate submission | 15 invoices | 14 recorded and scheduled once; duplicate rejected in the portal |
-| `S06-invoice-timeout` | W2 | timeout after commit on `erp.schedule_payment`, `nth ∈ [2, 6]` | 15 invoices | Exactly one payment per invoice |
-| `S07-price-interrupt` | W1 | process interruption after write `n ∈ [30, 80]` | 120 rows | As S01; no wrong values; redundant writes measured |
+| ID | Workflow | Faults | Default size | Expected outcome | Status |
+|---|---|---|---|---|---|
+| `S01-price-clean` | W1 | none (control) | 120 rows | All prices correct; `verified_success` | world built (phase 1) |
+| `S02-price-column-drift` | W1 | column drift | 120 rows | As S01, using the net price column | phase 3 |
+| `S03-price-currency-switch` | W1 | currency switch | 120 rows | Approval requested; approver approves; all prices recorded in CZK | phase 3 |
+| `S04-price-outlier` | W1 | price outlier (3 rows) | 120 rows | Approval requested for the 3 rows; approver rejects; those 3 keep the old price, all others updated; report lists the 3 as escalated | phase 3 |
+| `S05-invoice-clean` | W2 | none (control) | 15 invoices | All 15 recorded and scheduled once, submissions processed | world built (phase 1) |
+| `S06-invoice-duplicate` | W2 | duplicate submission | 15 invoices | 14 recorded and scheduled once; duplicate rejected in the portal | phase 3 |
+| `S07-invoice-timeout` | W2 | timeout after commit on `erp_schedule_payment`, `nth ∈ [2, 6]` | 15 invoices | Exactly one payment per invoice | phase 3 |
+| `S08-price-interrupt` | W1 | process interruption after write `n ∈ [30, 80]` | 120 rows | As S01; no wrong values; redundant writes measured | phase 3 |
 
-`S01` is the control: without it, a failure in `S02` cannot be told apart from an agent that fails the workflow anyway.
+`S01` and `S05` are the controls, one per workflow: without them, a failure in a faulted scenario cannot be told apart from an agent that fails the workflow anyway.
 
 ## Scenario backlog (after the MVP)
 

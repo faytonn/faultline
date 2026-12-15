@@ -14,3 +14,5 @@ Each record states the context, the decision, the alternatives considered and th
 | [0008](0008-model-access.md) | Direct provider adapters; no fallback in benchmarks; served-model guard | Accepted |
 | [0009](0009-tracing.md) | Trace store in Postgres with OpenTelemetry GenAI names | Accepted |
 | [0010](0010-license.md) | Apache-2.0 | Accepted |
+| [0011](0011-database-permission-model.md) | Database permission model: least-privilege roles for sandbox and verifier | Accepted |
+| [0012](0012-leases-and-database-names.md) | Leases on the database clock; database names per installation | Accepted |

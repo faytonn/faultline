@@ -66,6 +66,13 @@ internal static partial class DbName
 
     public static string Quoted(string name) => "\"" + Checked(name) + "\"";
 
+    /// <summary>1 to 8 lowercase letters or digits, so that generated names stay within Postgres's 63 characters.</summary>
+    public static string Prefix(string prefix) =>
+        SafePrefix().IsMatch(prefix) ? prefix : throw new ArgumentException($"Database prefix '{prefix}' must be 1 to 8 lowercase letters or digits, starting with a letter.", nameof(prefix));
+
+    [GeneratedRegex("^[a-z][a-z0-9]{0,7}$")]
+    private static partial Regex SafePrefix();
+
     [GeneratedRegex("^[a-z][a-z0-9_]{0,62}$")]
     private static partial Regex SafeName();
 }

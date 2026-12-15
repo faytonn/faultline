@@ -33,8 +33,8 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
     private const long MigrationLockKey = 0x464C_4D47; // "FLMG"
 
     private readonly ILogger _log = logger ?? NullLogger<RunProvisioner>.Instance;
-    private readonly string _runPrefix = DbName.Checked(options.DatabasePrefix) + "_run_";
-    private readonly string _templatePrefix = DbName.Checked(options.DatabasePrefix) + "_tpl_";
+    private readonly string _runPrefix = DbName.Prefix(options.DatabasePrefix) + "_run_";
+    private readonly string _templatePrefix = DbName.Prefix(options.DatabasePrefix) + "_tpl_";
 
     public ProvisioningOptions Options => options;
 

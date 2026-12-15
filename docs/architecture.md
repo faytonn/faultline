@@ -41,7 +41,7 @@ flowchart TB
 | `Faultline.World` | C# | Deterministic world generation from a seed (suppliers, products, prices, purchase orders, emails, documents, files), scenario definitions and fault plans. Pure code, no I/O except writing the generated world into a template database. |
 | `Faultline.Sandbox` | C# | The simulated company. Business modules (ERP, supplier portal, mail, documents, approvals, simulated human) behind an MCP server and, from phase 6, a browser UI. Fault injection is middleware here. Multi-tenant: the run token selects the run's database. |
 | `Faultline.Verifier` | C# | Reference oracle (expected state from the scenario definition), a read-only reader of the run database and its audit log, the diff engine, claim checking and outcome classification. It references `World` and never references `Sandbox`; an architecture test enforces this. |
-| `Faultline.Runner` | C# | Control plane: run queue in Postgres, run lifecycle, agent process launch, budgets (steps, time, cost), benchmark campaigns, statistics, reports. HTTP API for the dashboard and a CLI for CI. |
+| `Faultline.Runner` | C# | Control plane. Today: the `faultline` CLI and run provisioning (bootstrap, templates, per-run clones, leases, capacity limit, sweeper). From phase 5: run queue, agent process launch, budgets (steps, time, cost), campaigns, statistics, reports, and an HTTP API for the dashboard. |
 | `agents/` | Python | Agent runtime: the tool-use loop, model provider adapters, the baseline and hardened agents, trace reporting. |
 | `dashboard/` | TypeScript | Runs and campaigns, agent comparisons, the claim-versus-reality view, execution timeline and replay. |
 
@@ -76,6 +76,8 @@ One Postgres server, two kinds of databases:
 
 Run databases are dropped after a retention period; the verifier's findings and a compressed audit log are kept in the control database so that old runs can still be replayed.
 
+Access is split across three roles: the owner, the sandbox and the verifier. The sandbox can only do what a back-office user could do; it cannot touch the audit log or anything that decides the outcome ([ADR-0011](adr/0011-database-permission-model.md)). Leases are measured with the database clock only, and every installation uses its own database-name prefix ([ADR-0012](adr/0012-leases-and-database-names.md)).
+
 ## Tracing
 
 Two independent traces are recorded for every run:
@@ -85,16 +87,16 @@ Two independent traces are recorded for every run:
 
 Both use OpenTelemetry GenAI semantic convention names for their fields so that they can be exported to any OTel backend later ([ADR-0009](adr/0009-tracing.md)). Replay in the dashboard combines the two traces with the audit log: for every step you see what the agent thought, what it called, what fault hit, and how the business state changed.
 
-## Repository layout (planned)
+## Repository layout
 
 ```
 src/
-  Faultline.World/          world generator, scenarios, fault plans
-  Faultline.Sandbox/        simulated company, MCP server, fault middleware
-  Faultline.Verifier/       oracle, state reader, diff, outcome classification
-  Faultline.Runner/         run queue, lifecycle, campaigns, statistics, API, CLI
-  Faultline.Contracts/      DTOs shared by Runner, Sandbox and Verifier
-tests/                      unit, integration (Testcontainers) and architecture tests
+  Faultline.World/          world generator, scenarios (fault plans from phase 3)
+  Faultline.Sandbox/        simulated company, MCP server (fault middleware from phase 3)
+  Faultline.Verifier/       oracle, state reader, diff, outcome classification (phase 2)
+  Faultline.Runner/         CLI and provisioning; run queue, campaigns, statistics, API (phase 5)
+tests/                      unit and integration tests (Testcontainers)
+scripts/                    demo.sh: the end-to-end demo, also run by CI
 agents/                     Python agent runtime, providers, baseline + hardened agents
 dashboard/                  React + TypeScript + Vite
 deploy/                     docker-compose.yml, Dockerfiles

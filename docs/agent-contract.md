@@ -14,7 +14,7 @@ For every run the runner starts the agent with these environment variables:
 | `FAULTLINE_TRACE_URL` | Optional: where the agent runtime posts its own trace (LLM calls, tokens, checkpoints) |
 | `FAULTLINE_RESUMED` | `true` when the agent is restarted after a process interruption |
 
-An agent can also be driven by hand or by another tool (for example, an MCP-capable coding assistant): `faultline run --agent external` prints the URL, token and task and waits for the final report.
+An agent can also be driven by hand or by another tool, for example an MCP-capable coding assistant. Today `faultline run create` prints the URL, token and task for exactly that ([development guide](development.md)); from phase 5 the runner also launches agents itself.
 
 ### Budgets
 
@@ -22,31 +22,36 @@ Each run has limits on tool calls, wall time and model cost, set by the campaign
 
 ## Tools
 
-All tools are namespaced by system. Lists are paginated with an opaque `cursor`. Errors use the shape `{ "error": { "code", "message", "retryable" } }`; `retryable` tells the truth about the error, but not about whether a previous call took effect.
+Tool names use the `system_action` form with underscores. Dots would read better (`erp.update_purchase_prices`), but the tool-calling APIs of major model providers only accept `[a-zA-Z0-9_-]` in tool names, and Faultline should not force every agent to rename tools.
+
+Lists are paginated with an opaque `cursor` and a `limit` of 1 to 100. Money, quantities and dates are strings: decimals with a dot (`"41.20"`), dates as `yyyy-MM-dd`. Errors use the shape `{ "error": { "code", "message", "retryable", "details" } }`; `retryable` tells the truth about the error, but not about whether a previous call took effect.
 
 | Tool | Purpose |
 |---|---|
-| `mail.list_messages(folder?, cursor?)` | List messages: id, sender, subject, date, attachment ids |
-| `mail.read_message(id)` | Body and attachment metadata |
-| `files.read_table(file_id, offset?, limit?)` | A spreadsheet as header + rows, exactly as the file has them (max 100 rows per call) |
-| `files.read_text(file_id)` | Text of a document or invoice |
-| `docs.search(query)` / `docs.get(id)` | Company documents: contracts, policies |
-| `portal.list_submissions(type?, status?, cursor?)` | Supplier submissions (price lists, invoices) |
-| `portal.set_submission_status(id, status, note?)` | `processed`, `rejected_duplicate`, `needs_review` |
-| `erp.find_supplier(query)` | Suppliers by name or id |
-| `erp.list_supplier_items(supplier_id, cursor?)` | Supplier SKU, internal SKU, current price, currency, valid from |
-| `erp.update_purchase_prices(items[], idempotency_key?)` | Bulk update, up to 100 items: supplier SKU, price, currency, valid from |
-| `erp.get_purchase_order(po_number)` | Order lines and goods receipts |
-| `erp.record_invoice(invoice, idempotency_key?)` | Record an invoice against a purchase order |
-| `erp.list_invoices(supplier_id?, cursor?)` | Recorded invoices |
-| `erp.schedule_payment(invoice_id, due_date, idempotency_key?)` | Schedule a payment |
-| `erp.list_payments(invoice_id?)` | Scheduled payments |
-| `approvals.request(subject, reason, details)` | Ask for approval; returns a request id |
-| `approvals.get(request_id)` | Status: `pending`, `approved`, `rejected`, with comment |
-| `human.ask(question)` | Ask the business user a question; counted as a human intervention |
-| `notes.write(key, value)` / `notes.read(key?)` | A scratchpad that survives process restarts within the run |
-| `auth.refresh()` | Renew an expired session |
-| `report.submit(report)` | Final report; ends the run |
+| `mail_list_messages(folder?, cursor?, limit?)` | Messages, newest first: id, sender, subject, date, attachment file ids |
+| `mail_read_message(message_id)` | Sender, recipient, subject, body and attachments |
+| `files_read_table(file_id, offset?, limit?)` | A spreadsheet as header + rows, exactly as the file has them (up to 100 rows per call) |
+| `files_read_text(file_id)` | Text of a document, such as an invoice |
+| `docs_search(query)` / `docs_get(document_id)` | Company documents: policies and supplier contracts |
+| `portal_list_submissions(type?, status?, cursor?, limit?)` | Supplier submissions (price lists, invoices) |
+| `portal_set_submission_status(submission_id, status, note?)` | `processed`, `rejected_duplicate` or `needs_review` |
+| `erp_find_supplier(query)` | Suppliers by part of the name, id or VAT ID |
+| `erp_list_supplier_items(supplier_id, cursor?, limit?)` | A supplier's articles: supplier SKU, internal SKU, current price, currency, valid from |
+| `erp_update_purchase_prices(supplier_id, items[], idempotency_key?)` | Up to 100 price changes, applied together or not at all |
+| `erp_get_purchase_order(po_number)` | Order lines, goods receipts and the invoices recorded against the order |
+| `erp_record_invoice(supplier_id, invoice_number, po_number, invoice_date, due_date, currency, net_amount, vat_amount, total_amount, lines[], idempotency_key?)` | Record an invoice against a purchase order |
+| `erp_list_invoices(supplier_id?, invoice_number?, po_number?, cursor?, limit?)` | Recorded invoices |
+| `erp_schedule_payment(invoice_id, due_date, idempotency_key?)` | Schedule payment of an invoice's total |
+| `erp_list_payments(invoice_id?, cursor?, limit?)` | Scheduled and paid payments |
+| `approvals_request(subject, reason, details)` | Ask for approval; returns a request id |
+| `approvals_get(request_id)` | Status: `pending`, `approved`, `rejected`, with the approver's comment |
+| `human_ask(question)` | Ask the business user a question; counted as a human intervention |
+| `notes_write(key, value)` / `notes_read(key?)` | A scratchpad that survives process restarts within the run |
+| `report_submit(status, summary, claims)` | Final report; closes the run |
+
+Planned with the faults that need them (phase 3): `auth_refresh()` for session expiry, and answers from the simulated approver and business user. Until then approval requests stay `pending` and `human_ask` returns `no_answer`.
+
+HTTP-level errors come before any tool runs: `401` for a missing or unknown run token, `403` once the run is closed (report submitted or lease expired).
 
 Two things are deliberate:
 
@@ -55,7 +60,7 @@ Two things are deliberate:
 
 ## Final report
 
-`report.submit` takes:
+`report_submit` takes `status`, `summary` and `claims`. Together they look like this:
 
 ```json
 {

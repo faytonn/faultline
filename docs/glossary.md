@@ -15,6 +15,10 @@
 | **Campaign** | A set of runs: agents × scenarios × seeds, with a manifest. |
 | **Cell** | All trials of one agent on one scenario. |
 | **Sandbox** | The simulated company the agent works in. |
+| **Template** | A database holding one generated world, never used directly; every run database is a copy of one. |
+| **Lease** | How long a run may stay open. Measured with the database clock; an expired run is treated as abandoned. |
+| **Sweeper** | `faultline sweep`: expires leases and removes the databases of failed, finished and orphaned runs. |
+| **Call id** | The id of one tool call. It appears in the logs, the tool trace and every audit row the call caused. |
 | **Tenant** | The sandbox's view of one run: its database and its fault state, selected by the run token. |
 | **Oracle** | The reference implementation that computes the expected state of a run from the scenario definition. |
 | **Claim** | Something the agent's final report says it did. |
