@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build (warnings are errors)
+        run: dotnet build --no-restore -c Release
+
+      # Integration tests start Postgres 18 with Testcontainers; the runner's Docker is enough.
+      # No test calls a paid LLM API.
+      - name: Test
+        run: dotnet test --no-build -c Release
+
+  end-to-end:
+    name: Docker Compose end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the demo against the Compose stack
+        run: bash scripts/demo.sh
+
+      - name: Sandbox logs
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml logs sandbox runner
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml down -v
