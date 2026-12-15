@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Faultline.Runner/Faultline.Runner.csproj" />
+    <Project Path="src/Faultline.Sandbox/Faultline.Sandbox.csproj" />
+    <Project Path="src/Faultline.World/Faultline.World.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Faultline.Tests/Faultline.Tests.csproj" />
+  </Folder>
+</Solution>
