@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>faultline</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Shared framework, not a NuGet package: logging and configuration now, the runner HTTP API in phase 5. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Faultline.World\Faultline.World.csproj" />
+    <PackageReference Include="Npgsql" />
+    <EmbeddedResource Include="Sql\**\*.sql" />
+    <InternalsVisibleTo Include="Faultline.Tests" />
+  </ItemGroup>
+</Project>
