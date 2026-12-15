@@ -39,6 +39,9 @@ public sealed class Prng
         _s3 = SplitMix64(ref sm);
     }
 
+    /// <summary>Creates a generator from a raw state. Used to check the algorithm against reference vectors.</summary>
+    internal Prng(ulong s0, ulong s1, ulong s2, ulong s3) => (_s0, _s1, _s2, _s3) = (s0, s1, s2, s3);
+
     /// <summary>Creates the generator for one named stream of a seed.</summary>
     public static Prng Create(long seed, string stream) =>
         new(unchecked((ulong)seed) ^ Fnv1a64(stream));
@@ -125,7 +128,7 @@ public sealed class Prng
         throw new InvalidOperationException("Unreachable: weights did not cover the roll.");
     }
 
-    private static ulong SplitMix64(ref ulong state)
+    internal static ulong SplitMix64(ref ulong state)
     {
         var z = state += 0x9E3779B97F4A7C15UL;
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;

@@ -33,7 +33,7 @@ public sealed class RunTenants(IOptions<SandboxOptions> options) : IAsyncDisposa
     public async Task<(TenantStatus Status, RunTenant? Tenant)> ResolveAsync(string token, CancellationToken ct)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
-        await using var cmd = Control.CreateCommand("SELECT run_id, database_name, state, lease_expires_at FROM control.resolve_run(@hash)");
+        await using var cmd = Control.CreateCommand("SELECT run_id, database_name, is_open FROM control.resolve_run(@hash)");
         cmd.Parameters.AddWithValue("hash", hash);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
@@ -43,9 +43,7 @@ public sealed class RunTenants(IOptions<SandboxOptions> options) : IAsyncDisposa
 
         var runId = reader.GetGuid(0);
         var database = reader.GetString(1);
-        var state = reader.GetString(2);
-        var lease = reader.GetFieldValue<DateTimeOffset>(3);
-        if (state != "ready" || lease <= DateTimeOffset.UtcNow)
+        if (!reader.GetBoolean(2))
         {
             await EvictAsync(database);
             return (TenantStatus.Closed, null);

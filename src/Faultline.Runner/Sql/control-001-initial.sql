@@ -64,10 +64,12 @@ CREATE INDEX tool_calls_run_idx ON trace.tool_calls (run_id, id);
 -- The sandbox resolves a run token through this function instead of reading control.runs, so it can
 -- never list runs or read other runs' token hashes. SECURITY DEFINER runs it with the owner's rights;
 -- the fixed search_path stops a caller from shadowing objects it uses.
+-- "Open" is decided here, with the database clock: the database is the only clock leases are measured
+-- against, so clock skew between the runner, the sandbox and Postgres cannot extend or cut a lease.
 CREATE FUNCTION control.resolve_run(p_token_hash bytea)
-RETURNS TABLE (run_id uuid, database_name text, state text, lease_expires_at timestamptz)
+RETURNS TABLE (run_id uuid, database_name text, is_open boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-    SELECT r.run_id, r.database_name, r.state, r.lease_expires_at
+    SELECT r.run_id, r.database_name, (r.state = 'ready' AND r.lease_expires_at > now())
     FROM control.runs r
     WHERE r.token_hash = p_token_hash;
 $$;

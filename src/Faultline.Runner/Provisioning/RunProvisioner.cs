@@ -256,10 +256,12 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
         var runId = Guid.CreateVersion7();
         var database = DbName.Checked(_runPrefix + runId.ToString("N"));
         var token = NewToken();
-        var leaseExpiresAt = DateTimeOffset.UtcNow + (lease ?? options.RunLease);
 
         await using var control = new NpgsqlConnection(options.ControlConnectionString);
         await control.OpenAsync(ct);
+
+        // Leases are measured with the database clock only (see control.resolve_run).
+        DateTimeOffset leaseExpiresAt;
 
         // Step 1: claim capacity and record the run before any database exists. The advisory lock makes
         // the count-then-insert atomic across concurrent runners, so the limit cannot be overshot.
@@ -275,7 +277,8 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
             await using var insert = new NpgsqlCommand(
                 """
                 INSERT INTO control.runs (run_id, scenario_id, scenario_version, seed, template_name, database_name, token_hash, task, state, lease_expires_at)
-                VALUES (@id, @scenario, @version, @seed, @template, @database, @hash, @task, 'provisioning', @lease)
+                VALUES (@id, @scenario, @version, @seed, @template, @database, @hash, @task, 'provisioning', now() + @lease)
+                RETURNING lease_expires_at
                 """, control);
             insert.Parameters.AddWithValue("id", runId);
             insert.Parameters.AddWithValue("scenario", scenario.Id);
@@ -285,8 +288,8 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
             insert.Parameters.AddWithValue("database", database);
             insert.Parameters.AddWithValue("hash", HashToken(token));
             insert.Parameters.AddWithValue("task", world.Task.Text);
-            insert.Parameters.AddWithValue("lease", leaseExpiresAt);
-            await insert.ExecuteNonQueryAsync(ct);
+            insert.Parameters.AddWithValue("lease", lease ?? options.RunLease);
+            leaseExpiresAt = new DateTimeOffset((DateTime)(await insert.ExecuteScalarAsync(ct))!, TimeSpan.Zero); // timestamptz arrives as a UTC DateTime
             await tx.CommitAsync(ct);
         }
 

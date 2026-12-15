@@ -154,7 +154,8 @@ internal sealed class OfficeTools(ToolContext ctx)
             SELECT id, kind, title, supplier_id, left(body, 240)
             FROM docs.documents d
             WHERE (SELECT bool_and(d.title ILIKE '%' || w || '%' OR d.body ILIKE '%' || w || '%') FROM unnest(@words) AS w)
-            ORDER BY kind DESC, title LIMIT 20
+            ORDER BY (SELECT bool_and(d.title ILIKE '%' || w || '%') FROM unnest(@words) AS w) DESC, kind DESC, title
+            LIMIT 20
             """, conn);
         cmd.Parameters.AddWithValue("words", words);
         await using var r = await cmd.ExecuteReaderAsync(ct);

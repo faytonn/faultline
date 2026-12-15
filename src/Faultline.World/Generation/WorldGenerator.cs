@@ -439,21 +439,31 @@ public static class WorldGenerator
         private void BuildPurchasing()
         {
             var rng = Rng("purchasing");
-            var buyers = _suppliers.Where(s => s.Active).ToList();
-            var itemsBySupplier = buyers.ToDictionary(s => s.Id, s => _items.Where(i => i.SupplierId == s.Id).ToList(), StringComparer.Ordinal);
+            var itemsBySupplier = _suppliers.ToDictionary(s => s.Id, s => _items.Where(i => i.SupplierId == s.Id).ToList(), StringComparer.Ordinal);
+            var buyers = _suppliers.Where(s => s.Active && itemsBySupplier[s.Id].Count > 0).ToList();
             var productBySku = _products.ToDictionary(p => p.Product.Sku, StringComparer.Ordinal);
             var orderCount = (scenario.InvoiceSubmissions * 3) + 20;
+
+            // Order ages come in three bands, so every seed has enough of each kind of order:
+            // recent (12-35 days: always delivered, not yet invoiced), very recent (5-11 days: may still be
+            // open), and old (50-120 days: delivered, invoiced and paid long ago). Drawing every age from one
+            // wide range left some seeds with too few invoiceable orders.
+            var recentOrders = scenario.InvoiceSubmissions + 5;
+            const int veryRecentOrders = 10;
 
             var drafts = new List<(Supplier Supplier, DateOnly OrderDate, List<(SupplierItem Item, decimal Qty)> Lines)>();
             for (var i = 0; i < orderCount; i++)
             {
+                var age = i < recentOrders ? rng.NextInt(12, 36)
+                    : i < recentOrders + veryRecentOrders ? rng.NextInt(5, 12)
+                    : rng.NextInt(50, 121);
                 var supplier = rng.Pick(buyers);
                 var items = itemsBySupplier[supplier.Id];
                 var lineCount = Math.Min(items.Count, rng.Weighted<int>([(1, 30), (2, 30), (3, 20), (4, 12), (5, 8)]));
                 var lines = rng.Sample(items, lineCount)
                     .Select(item => (item, Quantity(rng, productBySku[item.Sku].Product.Unit, productBySku[item.Sku].Scale)))
                     .ToList();
-                drafts.Add((supplier, _date.AddDays(-rng.NextInt(5, 121)), lines));
+                drafts.Add((supplier, _date.AddDays(-age), lines));
             }
 
             drafts.Sort((a, b) => a.OrderDate.CompareTo(b.OrderDate));

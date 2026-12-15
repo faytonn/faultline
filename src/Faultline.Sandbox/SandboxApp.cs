@@ -64,7 +64,7 @@ public static class SandboxApp
         http.TraceIdentifier = requestId;
         http.Response.Headers[RequestIdHeader] = requestId;
         var logger = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Faultline.Sandbox.Http");
-        using (logger.BeginScope(new Dictionary<string, object> { ["RequestId"] = requestId }))
+        using (Log.RequestScope(logger, requestId))
         {
             await next(http);
         }
@@ -94,7 +94,7 @@ public static class SandboxApp
 
         http.Items[ToolContext.TenantKey] = tenant;
         var logger = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Faultline.Sandbox.Http");
-        using (logger.BeginScope(new Dictionary<string, object> { ["RunId"] = tenant!.RunId }))
+        using (Log.RunScope(logger, tenant!.RunId))
         {
             await next(http);
         }
@@ -122,7 +122,7 @@ public static class SandboxApp
         http.Items[ToolContext.CallKey] = call;
 
         var logger = request.Services!.GetRequiredService<ILoggerFactory>().CreateLogger("Faultline.Sandbox.Tools");
-        using var scope = logger.BeginScope(new Dictionary<string, object> { ["CallId"] = call.CallId, ["Tool"] = tool });
+        using var scope = Log.CallScope(logger, call.CallId, tool);
 
         var started = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
