@@ -20,6 +20,7 @@ Three Postgres roles, each with the least privilege its job needs:
 - The audit log is written by a `SECURITY DEFINER` trigger function owned by the owner, so the sandbox role needs (and has) no privilege on `audit.log`. Disabling a trigger requires table ownership, and `session_replication_role` (which skips triggers) requires superuser; the sandbox has neither.
 - `SECURITY DEFINER` functions pin `search_path` to `pg_catalog, pg_temp`, so a caller cannot shadow the objects they use, and `EXECUTE` is revoked from `PUBLIC`.
 - Run databases revoke `CONNECT` from `PUBLIC`; only the sandbox and verifier roles may connect. Database-level privileges are not copied from a template, so they are set on every clone.
+- Template databases use the builtin `C.UTF-8` locale provider, so sorting and case-insensitive matching behave the same on every server, whatever locales its operating system has.
 - Roles have resource limits: connection limits per role and per run database, and `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` for the sandbox role.
 
 The test suite checks each of these boundaries against a real database (`PermissionTests`).

@@ -65,14 +65,14 @@ Outside Docker: `dotnet run --project src/Faultline.Runner -- <command>` (it con
 dotnet test
 ```
 
-The suite starts its own Postgres 18 container with Testcontainers, so Docker must be running; it does not touch the Compose database. It takes about 15 seconds and calls no paid API.
+The suite starts its own Postgres 18 container with Testcontainers, so Docker must be running; it does not touch the Compose database. It takes about 15 seconds (55 tests) and calls no paid API.
 
 | Test class | What it proves |
 |---|---|
 | `WorldGenerationTests` | The PRNG matches reference vectors; the same seed gives the same world; a golden hash pins generator output; 200 seeds per scenario all generate; worlds are internally consistent and contain the planned edge cases |
 | `ProvisioningTests` | Parallel clones, per-database limits and privileges, the capacity limit under concurrent requests, cleanup when provisioning fails, crash recovery by the sweeper, rebuilding a half-built template, identical data from independently built templates |
 | `PermissionTests` | Everything the sandbox role must not do (read or change the audit log, disable triggers, delete data, read run bookkeeping, verifier or fault data), the verifier role's read-only access, and that other roles cannot connect |
-| `SandboxToolTests` | Over real MCP: schemas, argument validation without side effects, atomic batches, audit completeness and correlation ids, rollback of a write that fails halfway, idempotency keys under concurrent duplicates, deadlock-free overlapping batches, run isolation, closing a run |
+| `SandboxToolTests` | Over real MCP: schemas, argument validation without side effects, atomic batches, audit completeness and correlation ids, rollback of a write that fails halfway, idempotency keys under concurrent duplicates, deadlock-free overlapping batches, run isolation, exact 401/403 responses, no write committing after the report, unstorable input traced as a validation error |
 
 ## Logs
 

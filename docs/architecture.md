@@ -64,7 +64,7 @@ stateDiagram-v2
 ```
 
 - **Provisioning.** The world for a `(scenario, seed)` pair is generated once into a template database. Each run gets its own database with `CREATE DATABASE ... TEMPLATE`, which is a file-level copy and much faster than re-inserting the data. See [ADR-0004](adr/0004-database-per-run.md).
-- **Freezing.** When the run ends, the tenant is closed to writes before verification starts, so a still-running agent cannot change the state being verified.
+- **Freezing.** When the agent submits its report, the sandbox first closes the run's *gate*: a one-row table that every write transaction locks in shared mode and checks. Closing it waits for writes in flight and makes every later write fail, so no business change can commit after the report, even one sent in parallel with it. Only then is the report stored and the run marked `frozen`.
 - **Harness errors** (a sandbox crash, a provisioning failure, a provider outage that the runner detects as such) are recorded but are excluded from agent statistics and reported separately. Counting our own failures against the agent would make every number untrustworthy.
 
 ## Data

@@ -28,6 +28,18 @@ Each phase ends with working, tested software and updated docs.
 | 6 | Dashboard: campaigns, comparison, claim-versus-reality, timeline and replay; browser UI for the ERP and the UI-drift fault with Playwright recordings | first three views only |
 | 7 | Scenario backlog, more providers and models, optional model gateway backend, documentation site, demo recording, write-up | no |
 
+## Known limitations after phase 1
+
+Tracked here so they are fixed on purpose, not discovered later:
+
+- Pagination cursors encode an offset. A list that changes between two pages can skip or repeat an item; keyset cursors will replace them.
+- If writing the tool trace fails, the call still succeeds and the failure is only logged. Phase 5 will mark such runs as harness errors.
+- Runs have a fixed lease with no renewal. Long agent runs will need a heartbeat (phase 5).
+- Template databases are never pruned; old worlds stay on the server until removed by hand.
+- The sandbox accepts request bodies up to the ASP.NET Core default (about 30 MB). Individual fields have limits, but there is no overall rate or size limit per run.
+- The approval system and the business user do not answer yet (phase 3).
+- The final report's `claims` are not checked against a schema until the verifier exists (phase 2).
+
 ## Out of scope until there is a reason
 
 - Workflow engines (Temporal and similar), Kubernetes, message brokers: see [ADR-0002](adr/0002-runtime-and-orchestration.md).
