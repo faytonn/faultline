@@ -278,10 +278,13 @@ public sealed class SandboxToolTests(FaultlineFixture fx)
         Assert.Empty(await TraceAsync(b));
     }
 
-    [Fact]
-    public async Task Requests_without_a_valid_token_are_rejected()
+    [Theory]
+    [InlineData(null, 401, "missing_token")]
+    [InlineData("flr_not-a-real-token", 401, "invalid_token")]
+    public async Task Requests_without_a_valid_token_are_rejected(string? token, int status, string code)
     {
-        await Assert.ThrowsAnyAsync<Exception>(() => fx.ConnectAsync("flr_not-a-real-token"));
+        var (actualStatus, actualCode) = await RawListToolsAsync(token);
+        Assert.Equal((status, code), (actualStatus, actualCode));
     }
 
     [Fact]
@@ -296,11 +299,57 @@ public sealed class SandboxToolTests(FaultlineFixture fx)
 
         Assert.Equal("frozen", (await fx.Provisioner.ListRunsAsync()).Single(r => r.RunId == run.RunId).State);
         Assert.Equal("failed", await fx.ScalarAsync<string>("faultline", "SELECT report->>'status' FROM control.reports WHERE run_id = @id", ("id", run.RunId)));
-        await Assert.ThrowsAnyAsync<Exception>(async () =>
+        Assert.Equal((403, "run_closed"), await RawListToolsAsync(run.Token));
+        Assert.False(await fx.ScalarAsync<bool>(run.DatabaseName, "SELECT open FROM sandbox.run_state"));
+    }
+
+    [Fact]
+    public async Task No_write_commits_after_the_report_even_when_sent_concurrently()
+    {
+        var run = await fx.Provisioner.CreateRunAsync(PriceScenario, 44);
+        var (supplier, items) = await TargetItemsAsync(run, 10);
+
+        var writes = items.Select(async (sku, i) =>
         {
-            await using var again = await fx.ConnectAsync(run.Token);
-            await again.CallAsync("mail_list_messages");
-        });
+            await using var c = await fx.ConnectAsync(run.Token);
+            try
+            {
+                return await c.CallAsync("erp_update_purchase_prices", new
+                {
+                    supplier_id = supplier,
+                    items = new[] { new { supplier_sku = sku, price = "5" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".00", currency = "EUR", valid_from = "2027-02-01" } },
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return null; // rejected at the door after the run closed
+            }
+        }).ToList();
+        await using (var client = await fx.ConnectAsync(run.Token))
+        {
+            (await client.CallAsync("report_submit", new { status = "partial", summary = "Closing while writes are in flight.", claims = new { } })).EnsureOk();
+        }
+
+        await Task.WhenAll(writes);
+
+        // Every audited change happened before the gate closed: none is later than the report.
+        var reportedAt = await fx.ScalarAsync<DateTime>("faultline", "SELECT submitted_at FROM control.reports WHERE run_id = @id", ("id", run.RunId));
+        var lateWrites = await fx.ScalarAsync<long>(run.DatabaseName, "SELECT count(*) FROM audit.log WHERE at > @reported", ("reported", reportedAt));
+        Assert.Equal(0L, lateWrites);
+        var succeeded = (await Task.WhenAll(writes)).Count(w => w is { IsError: false });
+        Assert.Equal((long)succeeded, await fx.ScalarAsync<long>(run.DatabaseName, "SELECT count(*) FROM audit.log"));
+    }
+
+    [Fact]
+    public async Task Input_the_database_cannot_store_is_a_validation_error_and_is_still_traced()
+    {
+        var run = await fx.Provisioner.CreateRunAsync(PriceScenario, 45);
+        await using var client = await fx.ConnectAsync(run.Token);
+
+        var result = await client.CallAsync("notes_write", new { key = "k", value = "before\u0000after" });
+
+        Assert.Equal("validation_failed", result.ErrorCode);
+        Assert.Contains(await TraceAsync(run), t => t.Tool == "notes_write");
     }
 
     [Fact]
@@ -326,6 +375,32 @@ public sealed class SandboxToolTests(FaultlineFixture fx)
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /// <summary>tools/list over plain HTTP, to see the status code and error body the MCP client hides.</summary>
+    private async Task<(int Status, string? Code)> RawListToolsAsync(string? token)
+    {
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, fx.McpUrl)
+        {
+            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        if (token is not null)
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+
+        using var response = await http.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        string? code = null;
+        if (!response.IsSuccessStatusCode)
+        {
+            code = JsonDocument.Parse(body).RootElement.GetProperty("error").GetProperty("code").GetString();
+        }
+
+        return ((int)response.StatusCode, code);
+    }
 
     private static Task<(string Supplier, List<string> Items)> TargetItemsAsync(RunHandle run, int count)
     {

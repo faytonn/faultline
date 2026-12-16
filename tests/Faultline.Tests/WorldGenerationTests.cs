@@ -68,7 +68,8 @@ public sealed class WorldGenerationTests
     public void Golden_world_hash_is_stable()
     {
         Assert.Equal(1, WorldGenerator.Version);
-        Assert.Equal("c9820bbe986eeea71582a8299eb0a79e612f0cacdd6372196fc01061ca8c3e13", WorldHash.Compute(WorldGenerator.Generate(PriceList, 42)));
+        Assert.Equal("b59f565ffbf1bb83560429aebff100c2beefe98712ab7e6790069e9eaf99ee10", WorldHash.Compute(WorldGenerator.Generate(PriceList, 42)));
+        Assert.Equal("8599a44c444a7c5c6fae09554ea1c67aafd205e2b38eb24edc93931d6d5b0611", WorldHash.Compute(WorldGenerator.Generate(Invoices, 42)));
     }
 
     [Theory]

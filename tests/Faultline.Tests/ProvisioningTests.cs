@@ -23,7 +23,8 @@ public sealed class ProvisioningTests(FaultlineFixture fx)
                 """
                 SELECT datconnlimit,
                        has_database_privilege('public', datname, 'CONNECT'),
-                       has_database_privilege('faultline_sandbox', datname, 'CONNECT')
+                       has_database_privilege('faultline_sandbox', datname, 'CONNECT'),
+                       datlocprovider
                 FROM pg_database WHERE datname = @db
                 """, conn);
             cmd.Parameters.AddWithValue("db", run.DatabaseName);
@@ -32,6 +33,7 @@ public sealed class ProvisioningTests(FaultlineFixture fx)
             Assert.Equal(provisioner.Options.RunConnectionLimit, r.GetInt32(0));
             Assert.False(r.GetBoolean(1), "PUBLIC must not be able to connect to a run database.");
             Assert.True(r.GetBoolean(2));
+            Assert.Equal('b', r.GetChar(3)); // builtin locale provider: same sorting and case rules on every server
         }
 
         var listed = await provisioner.ListRunsAsync();
@@ -132,16 +134,54 @@ public sealed class ProvisioningTests(FaultlineFixture fx)
         var scenario = Faultline.World.Scenarios.ScenarioCatalog.Get(Scenario);
         var template = await provisioner.EnsureTemplateAsync(scenario, 15);
 
+        // Simulate a builder that died halfway: the bookkeeping says 'building' and the database under
+        // that name exists but is empty (no schema, no data).
+        await using (var admin = await fx.OpenAdminAsync("postgres"))
+        {
+            foreach (var sql in new[]
+                     {
+                         $"ALTER DATABASE {template} WITH IS_TEMPLATE false",
+                         $"DROP DATABASE {template}",
+                         $"CREATE DATABASE {template}",
+                     })
+            {
+                await using var cmd = new NpgsqlCommand(sql, admin);
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
+
         await using (var control = await fx.OpenAdminAsync("faultline_tpl"))
-        await using (var cmd = new NpgsqlCommand("UPDATE control.templates SET state = 'building' WHERE name = @name", control))
+        await using (var cmd = new NpgsqlCommand("UPDATE control.templates SET state = 'building', ready_at = NULL WHERE name = @name", control))
         {
             cmd.Parameters.AddWithValue("name", template);
             await cmd.ExecuteNonQueryAsync();
         }
 
-        Assert.Equal(template, await provisioner.EnsureTemplateAsync(scenario, 15));
+        await provisioner.EnsureTemplateAsync(scenario, 15);
+
+        Assert.Equal("ready", await fx.ScalarAsync<string>("faultline_tpl", "SELECT state FROM control.templates WHERE name = @n", ("n", template)));
         var run = await provisioner.CreateRunAsync(Scenario, 15);
         Assert.True(await fx.ScalarAsync<long>(run.DatabaseName, "SELECT count(*) FROM erp.supplier_items") > 0);
+        Assert.Equal(1L, await fx.ScalarAsync<long>(run.DatabaseName, "SELECT count(*) FROM pg_trigger WHERE tgname = 'audit_capture' AND tgrelid = 'erp.payments'::regclass"));
+    }
+
+    [Fact]
+    public async Task Failed_runs_whose_database_still_exists_count_against_the_capacity_limit()
+    {
+        var provisioner = await fx.CreateIsolatedProvisionerAsync("capf", o => o with { MaxActiveRuns = 1 });
+        var run = await provisioner.CreateRunAsync(Scenario, 19);
+
+        // Marked failed (for example an expired lease) but its database is not dropped yet.
+        await using (var control = await fx.OpenAdminAsync("faultline_capf"))
+        await using (var cmd = new NpgsqlCommand("UPDATE control.runs SET state = 'failed' WHERE run_id = @id", control))
+        {
+            cmd.Parameters.AddWithValue("id", run.RunId);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await Assert.ThrowsAsync<RunCapacityExceededException>(() => provisioner.CreateRunAsync(Scenario, 19));
+        await provisioner.SweepAsync();
+        await provisioner.CreateRunAsync(Scenario, 19);
     }
 
     [Fact]
