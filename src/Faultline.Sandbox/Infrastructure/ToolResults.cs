@@ -57,9 +57,14 @@ public static class ToolResults
         {
             return Error(e.Code, e.Message, e.Retryable, e.Details);
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.CheckViolation or PostgresErrorCodes.NotNullViolation)
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.CheckViolation or PostgresErrorCodes.NotNullViolation or PostgresErrorCodes.UniqueViolation)
         {
             return Error("validation_failed", $"The data was rejected by the ERP: {e.MessageText}", retryable: false, new { constraint = e.ConstraintName });
+        }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.CharacterNotInRepertoire or PostgresErrorCodes.UntranslatableCharacter or PostgresErrorCodes.InvalidTextRepresentation)
+        {
+            // For example a NUL character in text or JSON: bad input from the agent, not a sandbox failure.
+            return Error("validation_failed", "The input contains characters or values the ERP cannot store.", retryable: false);
         }
         catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable)
         {

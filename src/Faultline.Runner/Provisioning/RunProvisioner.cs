@@ -38,6 +38,10 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
 
     public ProvisioningOptions Options => options;
 
+    /// <summary>The scripts every template is built from, with line endings normalised.</summary>
+    private static readonly string SchemaFingerprint =
+        (SqlScript("run-schema.sql") + "\n--\n" + SqlScript("run-finalize.sql")).ReplaceLineEndings("\n");
+
     // ------------------------------------------------------------------ bootstrap
 
     /// <summary>Creates the roles, the control database and its schema. Safe to run repeatedly and concurrently.</summary>
@@ -63,10 +67,11 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
                 {
                     // Another bootstrap created it first.
                 }
-
-                await ExecAsync(admin, $"REVOKE ALL ON DATABASE {DbName.Quoted(options.ControlDatabase)} FROM PUBLIC", ct);
-                await ExecAsync(admin, $"GRANT CONNECT ON DATABASE {DbName.Quoted(options.ControlDatabase)} TO faultline_sandbox, faultline_verifier", ct);
             }
+
+            // Always, not only on creation: a crash right after CREATE DATABASE must not leave PUBLIC with CONNECT.
+            await ExecAsync(admin, $"REVOKE ALL ON DATABASE {DbName.Quoted(options.ControlDatabase)} FROM PUBLIC", ct);
+            await ExecAsync(admin, $"GRANT CONNECT ON DATABASE {DbName.Quoted(options.ControlDatabase)} TO faultline_sandbox, faultline_verifier", ct);
         }
 
         await using var control = new NpgsqlConnection(options.ControlConnectionString);
@@ -131,7 +136,11 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
     {
         var world = WorldGenerator.Generate(scenario, seed);
         var hash = WorldHash.Compute(world);
-        var name = DbName.Checked($"{_templatePrefix}{Slug(scenario.Id)}_{seed}_{hash[..12]}");
+
+        // The template name covers the world and the schema/grant scripts: changing either produces a new
+        // template, so a template built with old privileges or tables can never be reused.
+        var key = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(hash + "\n" + SchemaFingerprint)))[..12];
+        var name = DbName.Checked($"{_templatePrefix}{Slug(scenario.Id)}_{seed}_{key}");
 
         await using var control = new NpgsqlConnection(options.ControlConnectionString);
         await control.OpenAsync(ct);
@@ -198,10 +207,12 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
         await using (var admin = new NpgsqlConnection(options.ControlConnectionString))
         {
             await admin.OpenAsync(ct);
-            await ExecAsync(admin, $"CREATE DATABASE {DbName.Quoted(name)} TEMPLATE template0 ENCODING 'UTF8'", ct);
+            await ExecAsync(admin, $"CREATE DATABASE {DbName.Quoted(name)} TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'", ct);
             await ExecAsync(admin, $"REVOKE ALL ON DATABASE {DbName.Quoted(name)} FROM PUBLIC", ct);
         }
 
+        // The builtin C.UTF-8 locale (Postgres 17+) is part of Postgres itself: sorting is by code point and
+        // case mapping (ILIKE on "č") is full Unicode, the same on every server whatever its OS locales.
         // Pooling off: when this connection closes it must really close, or the template cannot be cloned.
         await using (var conn = new NpgsqlConnection(options.ConnectionString(name, pooling: false)))
         {
@@ -268,7 +279,9 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
         await using (var tx = await control.BeginTransactionAsync(ct))
         {
             await ExecAsync(control, $"SELECT pg_advisory_xact_lock({CapacityLockKey})", ct);
-            var active = await ScalarAsync<long>(control, "SELECT count(*) FROM control.runs WHERE state IN ('provisioning', 'ready', 'frozen')", null, ct);
+            // Count every run whose database may still exist, failed ones included: their database is only
+            // gone once dropped_at is set.
+            var active = await ScalarAsync<long>(control, "SELECT count(*) FROM control.runs WHERE dropped_at IS NULL", null, ct);
             if (active >= options.MaxActiveRuns)
             {
                 throw new RunCapacityExceededException(options.MaxActiveRuns);
@@ -407,9 +420,19 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
             }
         }
 
+        var dropped = 0;
         foreach (var (runId, database) in toDrop)
         {
-            await DropRunAsync(runId, ct);
+            // One stuck database must not stop the sweep: log it, carry on, retry next sweep.
+            try
+            {
+                await DropRunAsync(runId, ct);
+                dropped++;
+            }
+            catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
+            {
+                Log.SweepDropFailed(_log, e, database);
+            }
         }
 
         var orphans = new List<string>();
@@ -431,13 +454,22 @@ public sealed class RunProvisioner(ProvisioningOptions options, ILogger<RunProvi
             }
         }
 
+        var orphansDropped = 0;
         foreach (var database in orphans)
         {
-            await ExecAsync(control, $"DROP DATABASE IF EXISTS {DbName.Quoted(database)} WITH (FORCE)", ct);
-            Log.OrphanDropped(_log, database);
+            try
+            {
+                await ExecAsync(control, $"DROP DATABASE IF EXISTS {DbName.Quoted(database)} WITH (FORCE)", ct);
+                orphansDropped++;
+                Log.OrphanDropped(_log, database);
+            }
+            catch (NpgsqlException e)
+            {
+                Log.SweepDropFailed(_log, e, database);
+            }
         }
 
-        var result = new SweepResult(expired, toDrop.Count, orphans.Count);
+        var result = new SweepResult(expired, dropped, orphansDropped);
         Log.SweepFinished(_log, result.ExpiredRuns, result.DroppedDatabases, result.OrphanDatabases);
         return result;
     }

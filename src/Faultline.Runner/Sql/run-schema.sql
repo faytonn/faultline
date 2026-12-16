@@ -196,6 +196,15 @@ CREATE TABLE sandbox.idempotency_keys (
     created_at   timestamptz NOT NULL DEFAULT now()
 );
 
+-- The run gate. Every write transaction takes a shared lock on this row and checks "open"; closing the
+-- run (report submitted) updates it, which waits for in-flight writes and blocks later ones. After the
+-- gate closes, the business state can no longer change, so the verifier reads a frozen state.
+CREATE TABLE sandbox.run_state (
+    id   boolean PRIMARY KEY DEFAULT true CHECK (id),
+    open boolean NOT NULL DEFAULT true
+);
+INSERT INTO sandbox.run_state DEFAULT VALUES;
+
 -- Audit log. Written only by the trigger function below; nobody else has any privilege on it except
 -- the verifier, which can read it.
 CREATE TABLE audit.log (

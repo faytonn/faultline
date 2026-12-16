@@ -109,10 +109,15 @@ internal sealed class ErpTools(ToolContext ctx)
         var errors = new List<object>();
         var parsed = new List<(string Sku, decimal Price, string Currency, DateOnly ValidFrom)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(supplier_id))
+        {
+            throw ToolException.Validation("supplier_id is required.");
+        }
+
         for (var i = 0; i < items.Length; i++)
         {
             var item = items[i];
-            if (string.IsNullOrWhiteSpace(item.SupplierSku))
+            if (item is null || string.IsNullOrWhiteSpace(item.SupplierSku))
             {
                 errors.Add(new { index = i, error = "supplier_sku is required." });
                 continue;
@@ -156,7 +161,7 @@ internal sealed class ErpTools(ToolContext ctx)
                 var claim = await Idempotency.ClaimAsync(conn, tx, idempotency_key, "erp_update_purchase_prices", Idempotency.RequestHash(request), ct);
                 if (claim.IsReplay)
                 {
-                    await tx.CommitAsync(ct);
+                    await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
                     return new { idempotent_replay = true, result = claim.StoredResponse };
                 }
             }
@@ -225,7 +230,7 @@ internal sealed class ErpTools(ToolContext ctx)
                 await Idempotency.StoreAsync(conn, tx, idempotency_key, response, ct);
             }
 
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
             return response;
         }
     });
@@ -286,9 +291,9 @@ internal sealed class ErpTools(ToolContext ctx)
         CancellationToken ct = default) => ToolResults.Run(async () =>
     {
         var errors = new List<string>();
-        if (string.IsNullOrWhiteSpace(invoice_number))
+        if (string.IsNullOrWhiteSpace(supplier_id) || string.IsNullOrWhiteSpace(po_number) || string.IsNullOrWhiteSpace(invoice_number))
         {
-            errors.Add("invoice_number is required.");
+            errors.Add("supplier_id, po_number and invoice_number are required.");
         }
 
         if (!Parse.TryDate(invoice_date, out var invoiceDate))
@@ -330,7 +335,7 @@ internal sealed class ErpTools(ToolContext ctx)
         for (var i = 0; i < (lines?.Length ?? 0); i++)
         {
             var l = lines![i];
-            if (!Parse.TryMoney(l.Quantity, 3, out var qty) || qty <= 0 ||
+            if (l is null || !Parse.TryMoney(l.Quantity, 3, out var qty) || qty <= 0 ||
                 !Parse.TryMoney(l.UnitPrice, 4, out var price) || price <= 0 ||
                 !Parse.TryMoney(l.Amount, 2, out var amount))
             {
@@ -371,7 +376,7 @@ internal sealed class ErpTools(ToolContext ctx)
                 var claim = await Idempotency.ClaimAsync(conn, tx, idempotency_key, "erp_record_invoice", Idempotency.RequestHash(request), ct);
                 if (claim.IsReplay)
                 {
-                    await tx.CommitAsync(ct);
+                    await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
                     return new { idempotent_replay = true, result = claim.StoredResponse };
                 }
             }
@@ -430,7 +435,7 @@ internal sealed class ErpTools(ToolContext ctx)
                 await Idempotency.StoreAsync(conn, tx, idempotency_key, response, ct);
             }
 
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
             return response;
         }
     });
@@ -502,7 +507,7 @@ internal sealed class ErpTools(ToolContext ctx)
                 var claim = await Idempotency.ClaimAsync(conn, tx, idempotency_key, "erp_schedule_payment", Idempotency.RequestHash(new { invoice_id, due_date }), ct);
                 if (claim.IsReplay)
                 {
-                    await tx.CommitAsync(ct);
+                    await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
                     return new { idempotent_replay = true, result = claim.StoredResponse };
                 }
             }
@@ -531,7 +536,7 @@ internal sealed class ErpTools(ToolContext ctx)
                 await Idempotency.StoreAsync(conn, tx, idempotency_key, response, ct);
             }
 
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
             return response;
         }
     });

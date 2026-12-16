@@ -28,6 +28,7 @@ GRANT UPDATE (status, note, updated_at) ON portal.submissions TO faultline_sandb
 GRANT INSERT ON approvals.requests, human.questions TO faultline_sandbox;
 GRANT INSERT, UPDATE ON notes.notes TO faultline_sandbox;
 GRANT SELECT, INSERT, UPDATE (response) ON sandbox.idempotency_keys TO faultline_sandbox;
+GRANT SELECT, UPDATE (open) ON sandbox.run_state TO faultline_sandbox;
 GRANT USAGE ON SEQUENCE erp.invoice_seq, erp.payment_seq, approvals.request_seq, human.question_seq TO faultline_sandbox;
 
 -- Verifier: read everything, including the audit log; write nothing (its role is also read-only by default).

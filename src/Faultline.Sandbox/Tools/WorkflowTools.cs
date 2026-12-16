@@ -48,7 +48,7 @@ internal sealed class WorkflowTools(ToolContext ctx, RunTenants tenants)
                 response = new { request_id = r.GetString(0), status = r.GetString(1), created_at = r.GetFieldValue<DateTimeOffset>(2) };
             }
 
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
             return response;
         }
     });
@@ -88,7 +88,7 @@ internal sealed class WorkflowTools(ToolContext ctx, RunTenants tenants)
             await using var cmd = new NpgsqlCommand("INSERT INTO human.questions (question) VALUES (@q) RETURNING id", conn, tx);
             cmd.Parameters.AddWithValue("q", question);
             var id = (string)(await cmd.ExecuteScalarAsync(ct))!;
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
 
             // Phase 1 has no simulated user yet: questions are recorded and stay unanswered.
             return new { question_id = id, answer = (string?)null, status = "no_answer", message = "Your question was recorded. Nobody is available to answer right now." };
@@ -115,7 +115,7 @@ internal sealed class WorkflowTools(ToolContext ctx, RunTenants tenants)
             cmd.Parameters.AddWithValue("key", key);
             cmd.Parameters.AddWithValue("value", value);
             await cmd.ExecuteNonQueryAsync(ct);
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
             return new { key, saved = true };
         }
     });
@@ -165,6 +165,9 @@ internal sealed class WorkflowTools(ToolContext ctx, RunTenants tenants)
             throw ToolException.Validation("claims must be a JSON object.");
         }
 
+        // Order matters: close the gate on the business data first, then record the report and freeze the
+        // run. A report that fails after the gate closed can be submitted again; the gate stays closed.
+        await ctx.CloseRunGateAsync(ct);
         var report = JsonSerializer.Serialize(new { status, summary, claims }, ToolResults.Json);
         await using var cmd = tenants.Control.CreateCommand("SELECT control.submit_report(@run, @report, @call)");
         cmd.Parameters.AddWithValue("run", ctx.Tenant.RunId);

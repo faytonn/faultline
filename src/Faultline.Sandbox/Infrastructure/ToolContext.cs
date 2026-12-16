@@ -37,6 +37,15 @@ public sealed class ToolContext(IHttpContextAccessor accessor)
             await using var tag = new NpgsqlCommand("SELECT set_config('faultline.correlation_id', @id, true)", conn, tx);
             tag.Parameters.AddWithValue("id", Call.CallId);
             await tag.ExecuteNonQueryAsync(ct);
+
+            // The run gate: a shared lock held until this transaction ends. Closing the run has to wait
+            // for it, and once the run is closed this check fails, so no write commits after the report.
+            await using var gate = new NpgsqlCommand("SELECT open FROM sandbox.run_state FOR SHARE", conn, tx);
+            if (await gate.ExecuteScalarAsync(ct) is not true)
+            {
+                throw new ToolException("run_closed", "This run is closed. Nothing was changed.");
+            }
+
             return (conn, tx);
         }
         catch
@@ -44,5 +53,13 @@ public sealed class ToolContext(IHttpContextAccessor accessor)
             await conn.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>Closes the run gate. Waits for writes in flight; afterwards no write can commit.</summary>
+    public async Task CloseRunGateAsync(CancellationToken ct)
+    {
+        await using var conn = await Tenant.DataSource.OpenConnectionAsync(ct);
+        await using var close = new NpgsqlCommand("UPDATE sandbox.run_state SET open = false", conn);
+        await close.ExecuteNonQueryAsync(ct);
     }
 }

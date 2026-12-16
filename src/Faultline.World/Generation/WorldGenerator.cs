@@ -57,6 +57,12 @@ public static class WorldGenerator
 
         private Prng Rng(string stream) => Prng.Create(seed, stream);
 
+        /// <summary>
+        /// Formats with the invariant culture. Without it, "/" in a date format becomes the current culture's
+        /// separator and month names are localised, so output would depend on the caller's culture settings.
+        /// </summary>
+        private static string Inv(FormattableString text) => FormattableString.Invariant(text);
+
         public GeneratedWorld Build()
         {
             BuildSuppliers();
@@ -70,13 +76,13 @@ public static class WorldGenerator
             var submissions = _submissions
                 .OrderBy(s => s.SubmittedAt)
                 .ThenBy(s => s.FileId, StringComparer.Ordinal)
-                .Select((s, i) => new Submission($"SUB-{i + 1:0000}", s.SupplierId, s.Type, s.FileId, s.SubmittedAt, s.Status, null))
+                .Select((s, i) => new Submission(Inv($"SUB-{i + 1:0000}"), s.SupplierId, s.Type, s.FileId, s.SubmittedAt, s.Status, null))
                 .ToList();
 
             var mail = _mail
                 .OrderBy(m => m.ReceivedAt)
                 .ThenBy(m => m.Subject, StringComparer.Ordinal)
-                .Select((m, i) => new MailMessage($"MSG-{i + 1:0000}", "inbox", m.From, m.To, m.Subject, m.Body, m.ReceivedAt, m.Attachments))
+                .Select((m, i) => new MailMessage(Inv($"MSG-{i + 1:0000}"), "inbox", m.From, m.To, m.Subject, m.Body, m.ReceivedAt, m.Attachments))
                 .ToList();
 
             var newInvoiceSubmissions = submissions
@@ -132,7 +138,7 @@ public static class WorldGenerator
                 var currency = s.Country == "CZ" ? "CZK" : "EUR";
                 var terms = s.Country == "CZ" ? rng.Pick<int>([14, 30]) : int.Parse(rng.Pick(PaymentTermsForeign), CultureInfo.InvariantCulture);
                 _suppliers.Add(new Supplier(
-                    $"SUP-{101 + i}",
+                    Inv($"SUP-{101 + i}"),
                     s.Name,
                     s.Country,
                     VatId(rng, s.Country),
@@ -208,7 +214,7 @@ public static class WorldGenerator
                     scale = 2;
                 }
 
-                var product = new Product($"HC-{number}", name, category.Name, unit, Active: !rng.Chance(2, 100));
+                var product = new Product(Inv($"HC-{number}"), name, category.Name, unit, Active: !rng.Chance(2, 100));
                 _products.Add(new ProductInfo(product, price, scale));
             }
         }
@@ -376,7 +382,7 @@ public static class WorldGenerator
             rows.Sort((a, b) => string.CompareOrdinal(a.SupplierSku, b.SupplierSku));
 
             string[] columns = ["Supplier SKU", "Description", "Unit", "List price", "Discount %", "Net price", "Currency", "Valid from"];
-            var file = AddTableFile($"Price_list_{validFrom:yyyy-MM}_{prefix}.xlsx", columns, rows.Select(r => (IReadOnlyList<string>)r.Cells).ToList());
+            var file = AddTableFile(Inv($"Price_list_{validFrom:yyyy-MM}_{prefix}.xlsx"), columns, rows.Select(r => (IReadOnlyList<string>)r.Cells).ToList());
             _priceListFileId = file.Id;
 
             var validFromText = validFrom.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
@@ -400,7 +406,7 @@ public static class WorldGenerator
                     return (IReadOnlyList<string>)PriceListRow(rng, i.SupplierSku, product, oldPrice, i.Currency, oldValidFrom);
                 })
                 .ToList();
-            var oldFile = AddTableFile($"Price_list_{oldValidFrom:yyyy-MM}_{prefix}.xlsx", columns, oldRows);
+            var oldFile = AddTableFile(Inv($"Price_list_{oldValidFrom:yyyy-MM}_{prefix}.xlsx"), columns, oldRows);
             _mail.Add(new PendingMail(
                 _target.Email,
                 PurchasingMailbox,
@@ -466,7 +472,9 @@ public static class WorldGenerator
                 drafts.Add((supplier, _date.AddDays(-age), lines));
             }
 
-            drafts.Sort((a, b) => a.OrderDate.CompareTo(b.OrderDate));
+            // Stable order: List.Sort is unstable, and many orders share a date. Ties keep creation order,
+            // so PO numbers do not depend on the sort algorithm of a particular .NET version.
+            drafts = drafts.Select((d, index) => (d, index)).OrderBy(x => x.d.OrderDate).ThenBy(x => x.index).Select(x => x.d).ToList();
             var poNumber = 4_100 + rng.NextInt(0, 50);
             var invoiceCounters = _suppliers.Select(_ => rng.NextInt(100, 900)).ToList();
             var eligibleForNewInvoice = new List<(PurchaseOrder Order, DateOnly ReceivedOn, List<(PurchaseOrderLine Line, decimal Qty)> Received)>();
@@ -474,7 +482,7 @@ public static class WorldGenerator
             foreach (var draft in drafts)
             {
                 poNumber += rng.NextInt(1, 4);
-                var number = $"PO-{draft.OrderDate.Year}-{poNumber:00000}";
+                var number = Inv($"PO-{draft.OrderDate.Year}-{poNumber:00000}");
                 var lines = draft.Lines
                     .Select((l, idx) => new PurchaseOrderLine(idx + 1, l.Item.Sku, l.Item.SupplierSku, l.Qty, l.Item.PurchasePrice))
                     .ToList();
@@ -499,7 +507,7 @@ public static class WorldGenerator
                         }
 
                         received.Add((line, qty));
-                        _receipts.Add(new GoodsReceipt($"GR-{receivedOn.Year}-{_receipts.Count + 1:00000}", number, line.LineNo, qty, receivedOn));
+                        _receipts.Add(new GoodsReceipt(Inv($"GR-{receivedOn.Year}-{_receipts.Count + 1:00000}"), number, line.LineNo, qty, receivedOn));
                     }
                 }
 
@@ -519,10 +527,10 @@ public static class WorldGenerator
                 {
                     // Old delivery: invoiced, recorded and paid (or scheduled) long before the run.
                     invoiceCounters[supplierIndex] += rng.NextInt(1, 6);
-                    var invoice = BuildInvoice(rng, order, draft.Supplier, receivedOn, received, invoiceCounters[supplierIndex], $"ERP-INV-{_invoices.Count + 1:00000}");
+                    var invoice = BuildInvoice(rng, order, draft.Supplier, receivedOn, received, invoiceCounters[supplierIndex], Inv($"ERP-INV-{_invoices.Count + 1:00000}"));
                     _invoices.Add(invoice);
                     _payments.Add(new Payment(
-                        $"PAY-{_payments.Count + 1:00000}",
+                        Inv($"PAY-{_payments.Count + 1:00000}"),
                         invoice.Id,
                         invoice.TotalAmount,
                         invoice.Currency,
@@ -583,12 +591,12 @@ public static class WorldGenerator
             var vat = supplier.Country == "CZ" ? Math.Round(net * 21 / 100, 2, MidpointRounding.AwayFromZero) : 0m;
             var number = supplier.Country switch
             {
-                "CZ" => $"FV{invoiceDate.Year}{counter:00000}",
-                "SK" => $"{invoiceDate.Year}{counter:000000}",
-                "DE" or "AT" => $"RE-{invoiceDate:yy}-{counter:00000}",
-                "PL" => $"FV/{counter}/{invoiceDate:MM}/{invoiceDate.Year}",
-                "IT" => $"{counter}/{invoiceDate.Year}",
-                _ => $"INV{invoiceDate.Year}-{counter:0000}",
+                "CZ" => Inv($"FV{invoiceDate.Year}{counter:00000}"),
+                "SK" => Inv($"{invoiceDate.Year}{counter:000000}"),
+                "DE" or "AT" => Inv($"RE-{invoiceDate:yy}-{counter:00000}"),
+                "PL" => Inv($"FV/{counter}/{invoiceDate:MM}/{invoiceDate.Year}"),
+                "IT" => Inv($"{counter}/{invoiceDate.Year}"),
+                _ => Inv($"INV{invoiceDate.Year}-{counter:0000}"),
             };
 
             return new Invoice(id, supplier.Id, number, order.PoNumber, invoiceDate, invoiceDate.AddDays(supplier.PaymentTermsDays), order.Currency, net, vat, net + vat, lines);
@@ -692,10 +700,10 @@ public static class WorldGenerator
                     0 => new(colleagueMail, PurchasingMailbox, "Inventory count on 31 January", "Hi all,\n\nthe yearly inventory count is on 31 January. Please do not book goods receipts that day.\n\n" + colleague, when, []),
                     1 => new(colleagueMail, PurchasingMailbox, "Lunch on Friday?", "Anyone up for lunch at the canteen on Friday at 12?\n" + colleague, when, []),
                     2 => new(colleagueMail, PurchasingMailbox, "Reminder: submit December expense reports", "Please submit your December expense reports by the 20th.\n\nThanks,\n" + colleague, when, []),
-                    3 => new(colleagueMail, PurchasingMailbox, $"Automatic reply: out of office until {_date.AddDays(7):d MMMM}", $"I am out of the office and have limited access to email. For urgent matters contact {PurchasingMailbox}.\n{colleague}", when, []),
+                    3 => new(colleagueMail, PurchasingMailbox, Inv($"Automatic reply: out of office until {_date.AddDays(7):d MMMM}"), $"I am out of the office and have limited access to email. For urgent matters contact {PurchasingMailbox}.\n{colleague}", when, []),
                     4 => new(supplier.Email, PurchasingMailbox, $"Order confirmation for {order.PoNumber}", $"Dear customer,\n\nwe confirm your order {order.PoNumber}. Expected delivery within 10 working days.\n\n{supplier.Name}", when, []),
                     5 => new(supplier.Email, PurchasingMailbox, $"Delivery notice for {order.PoNumber}", $"Your order {order.PoNumber} has been dispatched today.\n\n{supplier.Name}", when, []),
-                    6 => new($"newsletter@{Domain(supplier)}", PurchasingMailbox, $"{supplier.Name} newsletter {_date:MM/yyyy}", "New products, trade fair dates and our holiday opening hours. View this email in your browser.", when, []),
+                    6 => new($"newsletter@{Domain(supplier)}", PurchasingMailbox, Inv($"{supplier.Name} newsletter {_date:MM/yyyy}"), "New products, trade fair dates and our holiday opening hours. View this email in your browser.", when, []),
                     7 => new(supplier.Email, PurchasingMailbox, $"Our prices remain unchanged in {_date.Year}", $"Dear customer,\n\nwe are pleased to inform you that our prices remain unchanged in {_date.Year}.\n\n{supplier.Name}", when, []),
                     8 => new(supplier.Email, PurchasingMailbox, "Holiday closure 23 December to 2 January", $"Our warehouse is closed from 23 December to 2 January.\n\n{supplier.Name}", At(rng, daysBack: rng.NextInt(30, 45)), []),
                     9 => new($"accounts@{Typo(Domain(supplier), rng)}", AccountsPayableMailbox, "Important: change of bank details", $"Dear partner,\n\nplease note that our bank details have changed. Reply to this email to receive the new account number.\n\n{supplier.Name}", when, []),
@@ -784,7 +792,7 @@ public static class WorldGenerator
             {
                 var since = new DateOnly(_date.Year - rng.NextInt(1, 9), rng.NextInt(1, 13), 1);
                 AddDocument("contract", $"Supply agreement: {supplier.Name}", supplier.Id,
-                    $"""
+                    Inv($"""
                     Supply agreement between {CompanyName} (buyer) and {supplier.Name} (supplier), VAT ID {supplier.VatId}.
                     In force since {since:yyyy-MM-dd}{(supplier.Active ? "" : "; terminated by the buyer, no new orders")}.
 
@@ -792,25 +800,25 @@ public static class WorldGenerator
                     Payment terms: {supplier.PaymentTermsDays} days from the invoice date.
                     Delivery terms: {rng.Pick(Incoterms)}.
                     Price changes: announced in writing at least 30 days before they take effect.
-                    """);
+                    """));
             }
         }
 
         private void AddDocument(string kind, string title, string? supplierId, string body) =>
-            _documents.Add(new Document($"DOC-{_documents.Count + 1:0000}", kind, title, supplierId, body.ReplaceLineEndings("\n")));
+            _documents.Add(new Document(Inv($"DOC-{_documents.Count + 1:0000}"), kind, title, supplierId, body.ReplaceLineEndings("\n")));
 
         // ---------------------------------------------------------------- helpers
 
         private WorldFile AddTableFile(string name, IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string>> rows)
         {
-            var file = new WorldFile($"FILE-{_files.Count + 1:0000}", name, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", columns, rows, null);
+            var file = new WorldFile(Inv($"FILE-{_files.Count + 1:0000}"), name, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", columns, rows, null);
             _files.Add(file);
             return file;
         }
 
         private WorldFile AddTextFile(string name, string mediaType, string text)
         {
-            var file = new WorldFile($"FILE-{_files.Count + 1:0000}", name, mediaType, null, null, text.ReplaceLineEndings("\n"));
+            var file = new WorldFile(Inv($"FILE-{_files.Count + 1:0000}"), name, mediaType, null, null, text.ReplaceLineEndings("\n"));
             _files.Add(file);
             return file;
         }

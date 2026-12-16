@@ -32,6 +32,9 @@ internal static partial class Log
     [LoggerMessage(1301, LogLevel.Warning, "Dropped orphan run database {Database}")]
     public static partial void OrphanDropped(ILogger logger, string database);
 
+    [LoggerMessage(1303, LogLevel.Error, "Sweep could not drop {Database}; it will be retried by the next sweep")]
+    public static partial void SweepDropFailed(ILogger logger, Exception exception, string database);
+
     [LoggerMessage(1302, LogLevel.Information, "Sweep finished: {Expired} runs expired, {Dropped} run databases dropped, {Orphans} orphans removed")]
     public static partial void SweepFinished(ILogger logger, int expired, int dropped, int orphans);
 }

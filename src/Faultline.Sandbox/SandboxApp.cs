@@ -126,10 +126,11 @@ public static class SandboxApp
 
         var started = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
-        CallToolResult result;
+        CallToolResult? result = null;
         try
         {
             result = await next(request, ct);
+            return result;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -137,14 +138,30 @@ public static class SandboxApp
             // be classified as a harness error instead of an agent failure.
             Log.ToolCrashed(logger, e, tool);
             result = ToolResults.Error("internal_error", "The sandbox failed to process this call.", retryable: true);
+            return result;
         }
+        finally
+        {
+            // In finally, so a call cancelled by a client disconnect is traced too: its write may already
+            // have committed, and the trace must account for every audit row.
+            stopwatch.Stop();
+            var errorCode = result is null ? "cancelled" : ErrorCode(result);
+            Log.ToolCalled(logger, tool, result?.IsError != false, errorCode, stopwatch.Elapsed.TotalMilliseconds);
+            await WriteTraceAsync(request, tenant, call, http.TraceIdentifier, result, errorCode, started, stopwatch.Elapsed.TotalMilliseconds, logger);
+        }
+    }
 
-        stopwatch.Stop();
-        var errorCode = ErrorCode(result);
-        Log.ToolCalled(logger, tool, result.IsError == true, errorCode, stopwatch.Elapsed.TotalMilliseconds);
-
+    private static async Task WriteTraceAsync(
+        RequestContext<CallToolRequestParams> request, RunTenant tenant, ToolCall call, string requestId,
+        CallToolResult? result, string? errorCode, DateTimeOffset started, double durationMs, ILogger logger)
+    {
         try
         {
+            var resultJson = result is null
+                ? "null"
+                : result.StructuredContent is { } sc
+                    ? sc.GetRawText()
+                    : JsonSerializer.Serialize(new { text = string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text)) });
             var tenants = request.Services!.GetRequiredService<RunTenants>();
             await using var insert = tenants.Control.CreateCommand(
                 """
@@ -153,23 +170,24 @@ public static class SandboxApp
                 """);
             insert.Parameters.AddWithValue("run", tenant.RunId);
             insert.Parameters.AddWithValue("call", call.CallId);
-            insert.Parameters.AddWithValue("request", http.TraceIdentifier);
-            insert.Parameters.AddWithValue("tool", tool);
-            insert.Parameters.Add(new NpgsqlParameter("args", NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(request.Params?.Arguments ?? new Dictionary<string, JsonElement>()) });
-            insert.Parameters.Add(new NpgsqlParameter("result", NpgsqlDbType.Jsonb) { Value = result.StructuredContent is { } sc ? sc.GetRawText() : JsonSerializer.Serialize(new { text = string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text)) }) });
-            insert.Parameters.AddWithValue("is_error", result.IsError == true);
+            insert.Parameters.AddWithValue("request", requestId);
+            insert.Parameters.AddWithValue("tool", call.Tool);
+            insert.Parameters.Add(new NpgsqlParameter("args", NpgsqlDbType.Jsonb) { Value = JsonbSafe(JsonSerializer.Serialize(request.Params?.Arguments ?? new Dictionary<string, JsonElement>())) });
+            insert.Parameters.Add(new NpgsqlParameter("result", NpgsqlDbType.Jsonb) { Value = JsonbSafe(resultJson) });
+            insert.Parameters.AddWithValue("is_error", result?.IsError != false);
             insert.Parameters.Add(new NpgsqlParameter("error_code", NpgsqlDbType.Text) { Value = (object?)errorCode ?? DBNull.Value });
             insert.Parameters.AddWithValue("started", started);
-            insert.Parameters.AddWithValue("duration", stopwatch.Elapsed.TotalMilliseconds);
+            insert.Parameters.AddWithValue("duration", durationMs);
             await insert.ExecuteNonQueryAsync(CancellationToken.None);
         }
         catch (Exception e)
         {
             Log.TraceWriteFailed(logger, e, call.CallId);
         }
-
-        return result;
     }
+
+    /// <summary>Postgres jsonb cannot store the NUL character (\u0000); replace it so the call is still traced.</summary>
+    private static string JsonbSafe(string json) => json.Replace("\\u0000", "\\uFFFD", StringComparison.Ordinal);
 
     private static string? ErrorCode(CallToolResult result)
     {

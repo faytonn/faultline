@@ -257,7 +257,7 @@ internal sealed class OfficeTools(ToolContext ctx)
             cmd.Parameters.AddWithValue("status", status);
             cmd.Parameters.Add(new NpgsqlParameter("note", NpgsqlDbType.Text) { Value = (object?)note ?? DBNull.Value });
             var previous = await cmd.ExecuteScalarAsync(ct) as string ?? throw ToolException.NotFound($"Submission {submission_id} does not exist.");
-            await tx.CommitAsync(ct);
+            await tx.CommitAsync(CancellationToken.None); // never abandon a commit halfway: the outcome must be known
             return new { submission_id, previous_status = previous, status, note };
         }
     });

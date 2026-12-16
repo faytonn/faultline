@@ -26,7 +26,19 @@ public enum TenantStatus
 /// </remarks>
 public sealed class RunTenants(IOptions<SandboxOptions> options) : IAsyncDisposable
 {
-    private readonly ConcurrentDictionary<string, NpgsqlDataSource> _pools = new(StringComparer.Ordinal);
+    private static readonly TimeSpan IdlePoolLifetime = TimeSpan.FromMinutes(10);
+
+    // Lazy, so that two concurrent first requests for a run create one pool, not one each (GetOrAdd may run
+    // its factory twice). LastUsed lets idle pools of finished runs be removed without anyone asking.
+    private readonly ConcurrentDictionary<string, PoolEntry> _pools = new(StringComparer.Ordinal);
+    private long _nextIdleSweepTicks;
+
+    private sealed class PoolEntry(Lazy<NpgsqlDataSource> pool)
+    {
+        public Lazy<NpgsqlDataSource> Pool { get; } = pool;
+
+        public long LastUsedTicks { get; set; } = Environment.TickCount64;
+    }
 
     public NpgsqlDataSource Control { get; } = NpgsqlDataSource.Create(options.Value.ConnectionString);
 
@@ -49,29 +61,50 @@ public sealed class RunTenants(IOptions<SandboxOptions> options) : IAsyncDisposa
             return (TenantStatus.Closed, null);
         }
 
-        var pool = _pools.GetOrAdd(database, db => NpgsqlDataSource.Create(
+        var entry = _pools.GetOrAdd(database, db => new PoolEntry(new Lazy<NpgsqlDataSource>(() => NpgsqlDataSource.Create(
             new NpgsqlConnectionStringBuilder(options.Value.ConnectionString)
             {
                 Database = db,
                 MaxPoolSize = options.Value.RunPoolSize,
                 ConnectionIdleLifetime = 60,
-            }.ConnectionString));
-        return (TenantStatus.Ok, new RunTenant(runId, database, pool));
+            }.ConnectionString))));
+        entry.LastUsedTicks = Environment.TickCount64;
+        await EvictIdleAsync();
+        return (TenantStatus.Ok, new RunTenant(runId, database, entry.Pool.Value));
     }
 
     public async Task EvictAsync(string database)
     {
-        if (_pools.TryRemove(database, out var pool))
+        if (_pools.TryRemove(database, out var entry) && entry.Pool.IsValueCreated)
         {
-            await pool.DisposeAsync();
+            await entry.Pool.Value.DisposeAsync();
+        }
+    }
+
+    /// <summary>At most once a minute: drop pools not used for <see cref="IdlePoolLifetime"/> (runs that ended or were abandoned).</summary>
+    private async Task EvictIdleAsync()
+    {
+        var now = Environment.TickCount64;
+        var next = Interlocked.Read(ref _nextIdleSweepTicks);
+        if (now < next || Interlocked.CompareExchange(ref _nextIdleSweepTicks, now + 60_000, next) != next)
+        {
+            return;
+        }
+
+        foreach (var (database, entry) in _pools)
+        {
+            if (now - entry.LastUsedTicks > IdlePoolLifetime.TotalMilliseconds)
+            {
+                await EvictAsync(database);
+            }
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var pool in _pools.Values)
+        foreach (var entry in _pools.Values.Where(e => e.Pool.IsValueCreated))
         {
-            await pool.DisposeAsync();
+            await entry.Pool.Value.DisposeAsync();
         }
 
         await Control.DisposeAsync();
