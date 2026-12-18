@@ -4,7 +4,7 @@
 
 - Docker (Docker Desktop on Windows and macOS)
 - .NET 10 SDK, only to build and test outside Docker
-- bash and curl for `scripts/demo.sh` (Git Bash works on Windows)
+- bash and curl for `scripts/demo.sh`. On Windows use Git Bash. In PowerShell, plain `bash` starts WSL instead, so run `& "C:\Program Files\Git\bin\bash.exe" scripts/demo.sh`
 
 ## Run everything with Docker Compose
 
